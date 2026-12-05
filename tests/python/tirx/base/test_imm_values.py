@@ -133,6 +133,9 @@ def test_min_max_floatimm_const_fold(dtype):
         ):
             a, b = tirx.const(lhs, dtype), tirx.const(rhs, dtype)
             result = operation(a, b)
+            # isoexec E7: no fold through NaN or between zeros: the GPU's min/max decide those.
+            assert not isinstance(result, tvm_tirx.ir.FloatImm)
+            continue
             expected = a if expected_side == "lhs" else b
             if math.isnan(expected.value):
                 assert math.isnan(result.value)
@@ -350,12 +353,12 @@ def test_tir_floatimm_const_fold():
     check_tir_const_fold("float32", lambda x, y: x * y, fmul, 3.0e30, -3.0e30, -np.inf)
     check_tir_const_fold("float32", lambda x, y: x / y, fdiv, 3.0e30, 3.0e-30, np.inf)
 
-    # divide by zero
-    with pytest.raises(RuntimeError):
-        check_tir_const_fold("float32", lambda x, y: x / y, fdiv, 1.0, 0.0)
+    # isoexec E7: a float division by a constant zero is a value (Inf or NaN), not folded and not
+    # a compiler error; a NaN operand is not folded (the GPU's NaN is canonical, the host's is not).
+    assert not isinstance(tirx.const(1.0, "float32") / tirx.const(0.0, "float32"), tvm_tirx.ir.FloatImm)
+    assert not isinstance(tirx.const(1.0, "float32") + tirx.const(np.nan, "float32"), tvm_tirx.ir.FloatImm)
 
-    # nan and inf
-    check_tir_const_fold("float32", lambda x, y: x + y, fadd, 1.0, np.nan, np.nan)
+    # inf
     check_tir_const_fold("float32", lambda x, y: x + y, fadd, 1.0, np.inf, np.inf)
     check_tir_const_fold("float32", lambda x, y: x + y, fadd, 1.0, -np.inf, -np.inf)
 

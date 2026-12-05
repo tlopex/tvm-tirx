@@ -157,12 +157,9 @@ def test_load_store_noop_after_simplify():
     def before(A: T.Tensor((1,), "float32")):
         A[0] = A[0] + (5.0 - 5.0)
 
-    @T.function(private=True)
-    def expected(A: T.Tensor((1,), "float32")):
-        T.evaluate(0)
-
+    # isoexec E7: A[0] + 0.0 is not A[0] when A[0] is -0, so the store is kept.
     after = _apply_simplify(before)
-    tvm_tirx.ir.assert_structural_equal(after, expected)
+    assert "A[0] = A[0] + T.float32(0.0)" in after.script()
 
 
 def test_nested_condition():
