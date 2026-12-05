@@ -203,14 +203,10 @@ def test_fp16_const_fold():
     one = tvm_tirx.tirx.const(1, "float16")
     half = tvm_tirx.tirx.const(0.5, "float16")
 
-    ck.verify(zero + half, half)
-    ck.verify(half - zero, half)
-
-    ck.verify(zero * half, zero)
-    ck.verify(half * one, half)
-
-    ck.verify(half / one, half)
-    ck.verify(zero / half, zero)
+    # isoexec E7: float identities are not folded (x + 0.0 is not x for x = -0; x * 0.0 is not 0
+    # for Inf or NaN); without an f16 host type, f16 constants are left unfolded.
+    for e in (zero + half, half - zero, zero * half, half * one, half / one, zero / half):
+        ck.verify(e, e)
 
 
 def test_floormod_simplify():

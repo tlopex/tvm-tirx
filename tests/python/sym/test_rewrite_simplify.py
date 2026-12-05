@@ -193,9 +193,10 @@ class TestVector(BaseCompare):
             tvm_tirx.ir.prim.vector_expr.Broadcast(0, 4) * x,
             tvm_tirx.ir.prim.vector_expr.Broadcast(0, 4),
         ),
+        # isoexec E7: 0.0 * x is not 0.0 for Inf or NaN; the product stays inside the broadcast.
         TestCase(
             tvm_tirx.ir.prim.vector_expr.Broadcast(0.0, 4) * x,
-            tvm_tirx.ir.prim.vector_expr.Broadcast(0.0, 4),
+            tvm_tirx.ir.prim.vector_expr.Broadcast(tvm_tirx.ir.const(0.0, "float32") * x, 4),
         ),
         ## DivMod rules
         # trunc div
@@ -1739,7 +1740,8 @@ class TestSubBufferload(BaseCompare):
 
     @pytest.fixture(
         params=[
-            TestCase(load - load, 0.0),
+            # isoexec E7: x - x is NaN for Inf or NaN, so a float load minus itself is kept.
+            TestCase(load - load, load - load),
         ],
         scope="session",
     )

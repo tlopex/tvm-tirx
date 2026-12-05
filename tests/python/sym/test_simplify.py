@@ -65,14 +65,16 @@ def test_can_prove_self_identity(dtype):
     ana = tvm_tirx.sym.Analyzer()
 
     n = tirx.Var("n", dtype)
-    assert ana.can_prove(n == n)
+    # isoexec E7: n == n is false for a NaN float.
+    assert ana.can_prove(n == n) == (not dtype.startswith("float"))
 
 
 def test_can_prove_self_equal_to_self(dtype):
     ana = tvm_tirx.sym.Analyzer()
 
     n = tirx.Var("n", dtype)
-    assert ana.can_prove_equal(n, n)
+    # isoexec E7: n == n is false for a NaN float.
+    assert ana.can_prove_equal(n, n) == (not dtype.startswith("float"))
 
 
 def test_simplify_symbolic_comparison():

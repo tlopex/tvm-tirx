@@ -45,6 +45,21 @@ namespace tvm {
 namespace sym {
 
 namespace {
+/*!
+ * \brief Whether `expr` has a floating type.
+ *
+ * Rules that cancel a value against itself or reassociate do not hold for IEEE floats: they
+ * drop NaN and Inf and change roundings (isoexec: tirx_plan/DESIGN.md, E7).
+ */
+TVM_FFI_INLINE bool IsFloatTypedExpr(const ExprObj* expr) {
+  const auto* ty = expr->ExprObj::ty.as<PrimTypeObj>();
+  if (ty == nullptr) return false;
+  uint8_t code = ty->dtype.code;
+  return code != static_cast<uint8_t>(DLDataTypeCode::kDLInt) &&
+         code != static_cast<uint8_t>(DLDataTypeCode::kDLUInt) &&
+         code != static_cast<uint8_t>(DLDataTypeCode::kDLBool);
+}
+
 TVM_FFI_INLINE bool IsVectorExpr(const ExprObj* expr) {
   PrimType ty = expr->ty.as_or_throw<PrimType>();
   return ty.IsScalableVector() || ty.IsFixedLengthVector();
@@ -558,7 +573,7 @@ UnchangedOr<PrimExpr> RewriteSimplifier::Impl::Mutate_(const prim::SubObj* op,
     TVM_TRY_RECURSIVE_REWRITE(x - (y + c1), (x - y) + (0 - c1));
     TVM_TRY_RECURSIVE_REWRITE(x - (y - z), (x + z) - y);
     TVM_TRY_RECURSIVE_REWRITE(x - y * c1, x + y * (0 - c1));
-  } else {
+  } else if (!IsFloatTypedExpr(op)) {
     // Cancellation rules.  Deliberately off of the integer path, to
     // avoid introducing checks on the side effects for the fast path.
     //
@@ -577,8 +592,10 @@ UnchangedOr<PrimExpr> RewriteSimplifier::Impl::Mutate_(const prim::SubObj* op,
 
   // condition rules.
   TVM_TRY_REWRITE(select(x, b1, b2) - select(x, s1, s2), select(x, b1 - s1, b2 - s2));
-  TVM_TRY_REWRITE(select(x, y, z) - z, select(x, y - z, ZeroWithTypeLike(z)));
-  TVM_TRY_REWRITE(select(x, y, z) - y, select(x, ZeroWithTypeLike(y), z - y));
+  if (!IsFloatTypedExpr(op)) {
+    TVM_TRY_REWRITE(select(x, y, z) - z, select(x, y - z, ZeroWithTypeLike(z)));
+    TVM_TRY_REWRITE(select(x, y, z) - y, select(x, ZeroWithTypeLike(y), z - y));
+  }
   return ret;
 }
 
@@ -1681,7 +1698,7 @@ PrimExpr RewriteSimplifier::Impl::ApplyRewriteRules(prim::EQ ret, InplaceMode in
     TVM_TRY_REWRITE(x + c1 == c2, x == c2 - c1);
     TVM_TRY_RECURSIVE_REWRITE(x * y == 0, x == 0 || y == 0);
     TVM_TRY_REWRITE(x == x, ctrue);
-  } else {
+  } else if (!IsFloatTypedExpr(ret->a.get())) {
     // Mimic the cancellation rules for SubObj.  For Index datatypes,
     // we skip the check for side effects.
     //
