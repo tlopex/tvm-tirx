@@ -121,6 +121,22 @@ inline bool IsInFloat32Range(double value) {
                                    value <= std::numeric_limits<float>::max());
 }
 
+/*!
+ * \brief A folded float constant, or nothing when an operand or the result is NaN.
+ *
+ * The GPU returns one canonical NaN; the host keeps payloads and signs. Folding a NaN would
+ * change bits that the device computes (isoexec: tirx_plan/DESIGN.md, E7).
+ */
+inline ffi::Optional<PrimExpr> FoldedFloat(PrimType ty, double result, double lhs, double rhs) {
+  if (std::isnan(result) || std::isnan(lhs) || std::isnan(rhs)) return std::nullopt;
+  return FloatImm(ty, result);
+}
+
+/*! \brief Whether `e` has an integer type (identity folds are exact only there). */
+inline bool IsIntegerTyped(const PrimExpr& e) {
+  return e.ty().MatchesCode(DLDataTypeCode::kDLInt) || e.ty().MatchesCode(DLDataTypeCode::kDLUInt);
+}
+
 }  // namespace detail
 
 #define TVM_PRIM_CONST_PROPAGATION(BODY)       \
@@ -156,13 +172,11 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::Add>(PrimExpr a, PrimExpr b) {
         float rhs = static_cast<float>(fb->value);
         // Check before rounding can turn a finite overflow into infinity.
         if (!detail::IsInFloat32Range(static_cast<double>(lhs) + rhs)) return std::nullopt;
-        return FloatImm(result_ty, static_cast<float>(lhs + rhs));
+        return detail::FoldedFloat(result_ty, static_cast<float>(lhs + rhs), lhs, rhs);
       } else if (result_ty.bits() == 64) {
-        return FloatImm(result_ty, fa->value + fb->value);
+        return detail::FoldedFloat(result_ty, fa->value + fb->value, fa->value, fb->value);
       }
     }
-    if (fa && fa->value == 0) return b;
-    if (fb && fb->value == 0) return a;
   });
   return std::nullopt;
 }
@@ -183,12 +197,11 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::Sub>(PrimExpr a, PrimExpr b) {
         float rhs = static_cast<float>(fb->value);
         // Check before rounding can turn a finite overflow into infinity.
         if (!detail::IsInFloat32Range(static_cast<double>(lhs) - rhs)) return std::nullopt;
-        return FloatImm(result_ty, static_cast<float>(lhs - rhs));
+        return detail::FoldedFloat(result_ty, static_cast<float>(lhs - rhs), lhs, rhs);
       } else if (result_ty.bits() == 64) {
-        return FloatImm(result_ty, fa->value - fb->value);
+        return detail::FoldedFloat(result_ty, fa->value - fb->value, fa->value, fb->value);
       }
     }
-    if (fb && fb->value == 0) return a;
   });
   return std::nullopt;
 }
@@ -216,18 +229,10 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::Mul>(PrimExpr a, PrimExpr b) {
         float rhs = static_cast<float>(fb->value);
         // Check before rounding can turn a finite overflow into infinity.
         if (!detail::IsInFloat32Range(static_cast<double>(lhs) * rhs)) return std::nullopt;
-        return FloatImm(result_ty, static_cast<float>(lhs * rhs));
+        return detail::FoldedFloat(result_ty, static_cast<float>(lhs * rhs), lhs, rhs);
       } else if (result_ty.bits() == 64) {
-        return FloatImm(result_ty, fa->value * fb->value);
+        return detail::FoldedFloat(result_ty, fa->value * fb->value, fa->value, fb->value);
       }
-    }
-    if (fa) {
-      if (fa->value == 1) return b;
-      if (fa->value == 0) return a;
-    }
-    if (fb) {
-      if (fb->value == 1) return a;
-      if (fb->value == 0) return b;
     }
   });
   return std::nullopt;
@@ -253,21 +258,16 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::Div>(PrimExpr a, PrimExpr b) {
       TVM_FFI_ICHECK_NE(pb->value, 0) << "Divide by zero";
     }
     if (fa && fb) {
-      TVM_FFI_ICHECK_NE(fb->value, 0) << "Divide by zero";
+      if (fb->value == 0) return std::nullopt;
       if (result_ty.bits() == 32) {
         float lhs = static_cast<float>(fa->value);
         float rhs = static_cast<float>(fb->value);
         // Check before rounding can turn a finite overflow into infinity.
         if (!detail::IsInFloat32Range(static_cast<double>(lhs) / rhs)) return std::nullopt;
-        return FloatImm(result_ty, static_cast<float>(lhs / rhs));
+        return detail::FoldedFloat(result_ty, static_cast<float>(lhs / rhs), lhs, rhs);
       } else if (result_ty.bits() == 64) {
-        return FloatImm(result_ty, fa->value / fb->value);
+        return detail::FoldedFloat(result_ty, fa->value / fb->value, fa->value, fb->value);
       }
-    }
-    if (fa && fa->value == 0) return a;
-    if (fb) {
-      if (fb->value == 1) return a;
-      TVM_FFI_ICHECK_NE(fb->value, 0) << "Divide by zero";
     }
   });
   return std::nullopt;
@@ -324,17 +324,12 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::FloorDiv>(PrimExpr a, PrimExpr
         float rhs = static_cast<float>(fb->value);
         if (!detail::IsInFloat32Range(static_cast<double>(lhs) / rhs)) return std::nullopt;
         float quotient = lhs / rhs;
-        return FloatImm(result_ty, std::floor(quotient));
+        return detail::FoldedFloat(result_ty, std::floor(quotient), lhs, rhs);
       } else if (result_ty.bits() == 64) {
-        return FloatImm(result_ty, std::floor(fa->value / fb->value));
+        return detail::FoldedFloat(result_ty, std::floor(fa->value / fb->value), fa->value, fb->value);
       } else {
         return std::nullopt;
       }
-    }
-    if (fa && fa->value == 0) return a;
-    if (fb) {
-      if (fb->value == 1) return a;
-      TVM_FFI_ICHECK_NE(fb->value, 0) << "Divide by zero";
     }
   });
   return std::nullopt;
@@ -373,9 +368,13 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::Min>(PrimExpr a, PrimExpr b) {
   TVM_PRIM_CONST_PROPAGATION({
     PrimType result_ty = a.ty();
     if (pa && pb) return IntImm(result_ty, std::min(pa->value, pb->value));
-    if (fa && fb) return std::isnan(fa->value) || fa->value < fb->value ? a : b;
+    if (fa && fb) {
+      if (std::isnan(fa->value) || std::isnan(fb->value) || (fa->value == 0 && fb->value == 0))
+        return std::nullopt;
+      return fa->value < fb->value ? a : b;
+    }
   });
-  if (a.same_as(b)) return a;
+  if (a.same_as(b) && detail::IsIntegerTyped(a)) return a;
   return std::nullopt;
 }
 
@@ -384,9 +383,13 @@ inline ffi::Optional<PrimExpr> TryConstFold<prim::Max>(PrimExpr a, PrimExpr b) {
   TVM_PRIM_CONST_PROPAGATION({
     PrimType result_ty = a.ty();
     if (pa && pb) return IntImm(result_ty, std::max(pa->value, pb->value));
-    if (fa && fb) return std::isnan(fa->value) || fa->value > fb->value ? a : b;
+    if (fa && fb) {
+      if (std::isnan(fa->value) || std::isnan(fb->value) || (fa->value == 0 && fb->value == 0))
+        return std::nullopt;
+      return fa->value > fb->value ? a : b;
+    }
   });
-  if (a.same_as(b)) return a;
+  if (a.same_as(b) && detail::IsIntegerTyped(a)) return a;
   return std::nullopt;
 }
 
